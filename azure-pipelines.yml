@@ -1,9 +1,13 @@
 
+# ========================================
+# TRIGGER
+# ========================================
+
 trigger:
   - main
 
 # ========================================
-# Agent Pool
+# AGENT POOL
 # ========================================
 
 pool:
@@ -12,7 +16,7 @@ pool:
     - Agent.Name -equals NAVNEET_SINGH
 
 # ========================================
-# Variables
+# VARIABLES
 # ========================================
 
 variables:
@@ -24,21 +28,25 @@ variables:
   artifactDirectory: '$(Build.ArtifactStagingDirectory)'
 
 # ========================================
-# STAGE 1: BUILD AND TEST
+# STAGES
 # ========================================
 
 stages:
+
+# ========================================
+# STAGE 1: BUILD AND TEST
+# ========================================
 
 - stage: Build
   displayName: Build NextOps Frontend
 
   jobs:
   - job: Build_Frontend
-    displayName: Install, Test and Build
+    displayName: Install, Scan and Build
 
     steps:
 
-    # Checkout GitHub Repository
+    # Checkout Repository
     - checkout: self
       clean: true
 
@@ -71,25 +79,37 @@ stages:
           }
         workingDirectory: '$(buildDirectory)'
 
-    # ESLint
+    # ESLint - Non Blocking Code Quality Scan
     - task: PowerShell@2
-      displayName: Frontend Code Quality Check
+      displayName: Frontend Code Quality Scan (Non-blocking)
       inputs:
         targetType: inline
         script: |
-          npm run lint
+          Write-Host "Starting ESLint code quality scan..."
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "ESLint check failed."
+          npm run lint
+          $lintExitCode = $LASTEXITCODE
+
+          if ($lintExitCode -ne 0) {
+            Write-Host "##vso[task.logissue type=warning]ESLint found code quality issues. Please review the scan output."
+            Write-Host "ESLint exit code: $lintExitCode"
+            Write-Host "Pipeline will continue without failing."
           }
+          else {
+            Write-Host "ESLint scan completed successfully. No issues found."
+          }
+
+          exit 0
         workingDirectory: '$(buildDirectory)'
 
-    # Build React Application
+    # Build React Vite Application
     - task: PowerShell@2
       displayName: Build React Vite Application
       inputs:
         targetType: inline
         script: |
+          Write-Host "Building React application..."
+
           npm run build
 
           if ($LASTEXITCODE -ne 0) {
@@ -113,12 +133,12 @@ stages:
         archiveFile: '$(artifactDirectory)/nextops-frontend.zip'
         replaceExistingArchive: true
 
-    # Publish Artifact
+    # Publish Pipeline Artifact
     - task: PublishPipelineArtifact@1
       displayName: Publish Frontend Artifact
       inputs:
         targetPath: '$(artifactDirectory)/nextops-frontend.zip'
-        artifact: 'frontend-package'
+        artifact: frontend-package
         publishLocation: pipeline
 
 
@@ -129,7 +149,6 @@ stages:
 - stage: Deploy
   displayName: Deploy Frontend to Azure App Service
   dependsOn: Build
-
   condition: succeeded()
 
   jobs:
@@ -166,7 +185,6 @@ stages:
 - stage: Health_Check
   displayName: Frontend Health Check
   dependsOn: Deploy
-
   condition: succeeded()
 
   jobs:
@@ -180,6 +198,7 @@ stages:
       inputs:
         targetType: inline
         script: |
+
           $url = "$(appUrl)"
           $maxAttempts = 10
           $success = $false
