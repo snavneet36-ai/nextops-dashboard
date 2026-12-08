@@ -1,0 +1,215 @@
+
+trigger:
+  - main
+
+# ========================================
+# Agent Pool
+# ========================================
+
+pool:
+  name: Nextops
+  demands:
+    - Agent.Name -equals NAVNEET_SINGH
+
+# ========================================
+# Variables
+# ========================================
+
+variables:
+  nodeVersion: '20.x'
+  appName: 'nextops-frontend-dev'
+  appUrl: 'https://nextops-frontend.azurewebsites.net'
+  azureServiceConnection: 'Azure subscription 1(61888704-f51d-406c-ba6d-42316383a6e3)'
+  buildDirectory: '$(Build.SourcesDirectory)'
+  artifactDirectory: '$(Build.ArtifactStagingDirectory)'
+
+# ========================================
+# STAGE 1: BUILD AND TEST
+# ========================================
+
+stages:
+
+- stage: Build
+  displayName: Build NextOps Frontend
+
+  jobs:
+  - job: Build_Frontend
+    displayName: Install, Test and Build
+
+    steps:
+
+    # Checkout GitHub Repository
+    - checkout: self
+      clean: true
+
+    # Install Node.js
+    - task: NodeTool@0
+      displayName: Install Node.js 20
+      inputs:
+        versionSpec: '$(nodeVersion)'
+
+    # Verify Node and NPM
+    - task: PowerShell@2
+      displayName: Check Node and NPM Versions
+      inputs:
+        targetType: inline
+        script: |
+          node --version
+          npm --version
+        workingDirectory: '$(buildDirectory)'
+
+    # Install Dependencies
+    - task: PowerShell@2
+      displayName: Install NPM Dependencies
+      inputs:
+        targetType: inline
+        script: |
+          npm ci
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "NPM installation failed."
+          }
+        workingDirectory: '$(buildDirectory)'
+
+    # ESLint
+    - task: PowerShell@2
+      displayName: Frontend Code Quality Check
+      inputs:
+        targetType: inline
+        script: |
+          npm run lint
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "ESLint check failed."
+          }
+        workingDirectory: '$(buildDirectory)'
+
+    # Build React Application
+    - task: PowerShell@2
+      displayName: Build React Vite Application
+      inputs:
+        targetType: inline
+        script: |
+          npm run build
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Frontend build failed."
+          }
+
+          if (!(Test-Path "dist/index.html")) {
+            throw "Build output dist/index.html not found."
+          }
+
+          Write-Host "Frontend build completed successfully."
+        workingDirectory: '$(buildDirectory)'
+
+    # Create Deployment ZIP
+    - task: ArchiveFiles@2
+      displayName: Create Frontend Deployment ZIP
+      inputs:
+        rootFolderOrFile: '$(buildDirectory)/dist'
+        includeRootFolder: false
+        archiveType: zip
+        archiveFile: '$(artifactDirectory)/nextops-frontend.zip'
+        replaceExistingArchive: true
+
+    # Publish Artifact
+    - task: PublishPipelineArtifact@1
+      displayName: Publish Frontend Artifact
+      inputs:
+        targetPath: '$(artifactDirectory)/nextops-frontend.zip'
+        artifact: 'frontend-package'
+        publishLocation: pipeline
+
+
+# ========================================
+# STAGE 2: DEPLOY TO AZURE APP SERVICE
+# ========================================
+
+- stage: Deploy
+  displayName: Deploy Frontend to Azure App Service
+  dependsOn: Build
+
+  condition: succeeded()
+
+  jobs:
+  - deployment: Deploy_Frontend
+    displayName: Deploy NextOps Frontend
+    environment: 'nextops-frontend-production'
+
+    strategy:
+      runOnce:
+        deploy:
+
+          steps:
+
+          # Download Build Artifact
+          - download: current
+            artifact: frontend-package
+
+          # Deploy ZIP to Linux App Service
+          - task: AzureWebApp@1
+            displayName: Deploy to NextOps Frontend App Service
+            inputs:
+              azureSubscription: '$(azureServiceConnection)'
+              appType: 'webAppLinux'
+              appName: '$(appName)'
+              package: '$(Pipeline.Workspace)/frontend-package/nextops-frontend.zip'
+              runtimeStack: 'NODE|20-lts'
+              startUpCommand: 'pm2 serve /home/site/wwwroot --no-daemon --spa'
+
+
+# ========================================
+# STAGE 3: POST DEPLOYMENT HEALTH CHECK
+# ========================================
+
+- stage: Health_Check
+  displayName: Frontend Health Check
+  dependsOn: Deploy
+
+  condition: succeeded()
+
+  jobs:
+  - job: Verify_Frontend
+    displayName: Verify Application Availability
+
+    steps:
+
+    - task: PowerShell@2
+      displayName: Check Frontend URL
+      inputs:
+        targetType: inline
+        script: |
+          $url = "$(appUrl)"
+          $maxAttempts = 10
+          $success = $false
+
+          for ($i = 1; $i -le $maxAttempts; $i++) {
+
+            Write-Host "Health check attempt $i of $maxAttempts"
+
+            try {
+              $response = Invoke-WebRequest `
+                -Uri $url `
+                -Method Get `
+                -TimeoutSec 30 `
+                -UseBasicParsing
+
+              if ($response.StatusCode -eq 200) {
+                Write-Host "Frontend is responding successfully."
+                Write-Host "Application URL: $url"
+                $success = $true
+                break
+              }
+            }
+            catch {
+              Write-Host "Application is not ready yet."
+              Write-Host $_.Exception.Message
+            }
+
+            Start-Sleep -Seconds 15
+          }
+
+          if (!$success) {
+            throw "Frontend health check failed."
+          }
