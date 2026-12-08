@@ -19,7 +19,7 @@ variables:
   nodeVersion: '20.x'
   appName: 'nextops-frontend-dev'
   appUrl: 'https://nextops-frontend.azurewebsites.net'
-  azureServiceConnection: 'Azure subscription 1(61888704-f51d-406c-ba6d-42316383a6e3)'
+  azureServiceConnection: 'frontend'
   buildDirectory: '$(Build.SourcesDirectory)'
   artifactDirectory: '$(Build.ArtifactStagingDirectory)'
 
