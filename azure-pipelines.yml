@@ -22,7 +22,7 @@ pool:
 variables:
   nodeVersion: '20.x'
   appName: 'nextops-frontend-dev'
-  appUrl: 'https://nextops-frontend.azurewebsites.net'
+  appUrl: 'https://nextops-frontend-dev.azurewebsites.net'
   azureServiceConnection: 'frontend'
   buildDirectory: '$(Build.SourcesDirectory)'
   artifactDirectory: '$(Build.ArtifactStagingDirectory)'
